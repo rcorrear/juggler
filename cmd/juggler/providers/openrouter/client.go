@@ -8,10 +8,14 @@ import (
 	"context"
 	"fmt"
 
+	"juggler/cmd/juggler/msg"
 	"juggler/cmd/juggler/providers/openaibase"
 	"juggler/cmd/juggler/providers/provider"
 	"juggler/cmd/juggler/providers/utils"
 )
+
+// Name is the registry name of the provider.
+const Name = "openrouter"
 
 // baseURL is a var (not a const) so tests can point listModels at a fake
 // server, mirroring creditsURL/keyURL in the usage path.
@@ -23,8 +27,9 @@ func Register() {
 	openaibase.Register(openaibase.Descriptor{
 		ReasoningReplayFn:  reasoningReplay,
 		CacheBreakpointsFn: cacheBreakpoints,
-		Name:               "openrouter",
+		Name:               Name,
 		DisplayName:        "OpenRouter",
+		Description:        msg.New("One key for hundreds of models from many vendors. It also offers decision models, which answer yes/no, choice and score questions with probabilities instead of writing text; those are only offered where a decision model is chosen, never for chat."),
 		ConfigKeyName:      "openrouter_api_key",
 		EnvVarName:         "OPENROUTER_API_KEY",
 		APIKeyURL:          "https://openrouter.ai/keys",
@@ -32,6 +37,7 @@ func Register() {
 		BaseURL:            baseURL,
 		ListModelsOverride: listModels,
 		UsageStatsOverride: usageStats,
+		DecideOverride:     decide,
 	})
 }
 
@@ -41,7 +47,11 @@ type openRouterModel struct {
 	ID            string `json:"id"`
 	Name          string `json:"name"` // Human label OpenRouter ships, e.g. "Anthropic: Claude Sonnet 4.5"
 	ContextLength int    `json:"context_length"`
-	Architecture  struct {
+	// Endpoints lists the API paths that accept the model. Only a decision
+	// model's is read, to tell the ones that answer decision requests from
+	// those that answer other kinds of request.
+	Endpoints    []string `json:"endpoints"`
+	Architecture struct {
 		InputModalities []string `json:"input_modalities"`
 	} `json:"architecture"`
 	// TopProvider describes the endpoint that will actually serve the request,
@@ -124,8 +134,11 @@ func listModels(ctx context.Context, apiKey string, headers map[string]string) (
 		})
 	}
 
-	// The account's presets, appended as "@preset/<slug>" entries whose limits are
-	// resolved against the catalog just fetched. Never fatal: a preset list that
-	// cannot be read costs the user the presets, not the models.
-	return append(infos, listPresets(ctx, apiKey, headers, infos)...), nil
+	// The account's presets and OpenRouter's decision models, appended to the
+	// chat models just fetched. Presets resolve their limits against that catalog;
+	// decision models are not in it (the default listing is text-output models
+	// only) and are fetched on their own. Never fatal: a list that cannot be read
+	// costs the user those entries, not the models.
+	infos = append(infos, listPresets(ctx, apiKey, headers, infos)...)
+	return append(infos, listDecisionModels(ctx, apiKey, headers, infos)...), nil
 }

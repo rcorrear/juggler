@@ -645,6 +645,13 @@ type ModelInfo struct {
 	ContextWindow   int    // Input token limit (0 if unknown)
 	MaxOutputTokens int    // Output token limit (0 if unknown)
 	FromAPI         bool   // True if retrieved from API, false if hardcoded fallback
+	// Decides is true when this model answers decision requests and cannot hold a
+	// conversation. A provider that offers both kinds of model (see
+	// ProviderInfo.Decisions without DecisionOnly) marks the deciding ones here, so
+	// the chat pickers leave them out and the decision picker offers only them.
+	// A provider whose every model decides is ProviderInfo.DecisionOnly and need
+	// not set it; ProviderInfo.ModelDecides/ModelChats read both.
+	Decides bool
 	// MaxOutputDerived is true when MaxOutputTokens is not a limit the model or
 	// a catalogue stated but the reserve Juggler derived from ContextWindow
 	// (ContextSafetyReserve), stood in because the stated one was absent or
@@ -1141,8 +1148,24 @@ type Successor struct {
 	Adopt func() error
 }
 
-// Chats reports whether the provider's models can be used in a conversation.
+// Chats reports whether the provider has any model that can be used in a
+// conversation. A provider that mixes both kinds still chats; which of its models
+// do is a per-model question (ModelChats).
 func (p ProviderInfo) Chats() bool { return !p.DecisionOnly }
+
+// ModelDecides reports whether a model of this provider answers decision
+// requests: every model of a decision-only provider, and the models a mixed
+// provider marked (ModelInfo.Decides). decides is that mark.
+func (p ProviderInfo) ModelDecides(decides bool) bool {
+	return p.Decisions && (p.DecisionOnly || decides)
+}
+
+// ModelChats reports whether a model of this provider can hold a conversation:
+// the provider chats and the model is not one of its deciding ones. decides is
+// the model's ModelInfo.Decides mark.
+func (p ProviderInfo) ModelChats(decides bool) bool {
+	return p.Chats() && !decides
+}
 
 // EffectiveAuthType preserves the legacy convention where an empty
 // ConfigKeyName means "keyless toggle" unless a provider opted into a

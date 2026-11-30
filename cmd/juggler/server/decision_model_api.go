@@ -50,7 +50,7 @@ func (s *Server) resolveDecisionModel(ctx context.Context) (core.ModelRef, bool)
 	if info, found := provider.GetProviderInfo(stored.Provider); !found || !info.Decisions {
 		return core.ModelRef{}, false
 	}
-	concrete, ok := s.liveModelMatch(stored.Provider, stored.Model)
+	concrete, ok := s.liveDecisionModelMatch(stored.Provider, stored.Model)
 	if !ok {
 		return core.ModelRef{}, false
 	}

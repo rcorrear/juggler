@@ -197,6 +197,9 @@ func (a Answer) MarshalJSON() ([]byte, error) {
 type DecisionUsage struct {
 	InputTokens  int `json:"inputTokens"`
 	OutputTokens int `json:"outputTokens"`
+	// Cost is what the call billed, in USD, when the provider reports it. Zero
+	// means unreported or free, so it is left out of the JSON.
+	Cost float64 `json:"cost,omitempty"`
 }
 
 // DecisionResult carries one Answer per question of the request, keyed by
@@ -204,6 +207,22 @@ type DecisionUsage struct {
 type DecisionResult struct {
 	Answers map[string]Answer `json:"answers"`
 	Usage   DecisionUsage     `json:"usage"`
+	// Model is the exact build that answered, when the provider says. A request
+	// naming an alias is served by whatever build the alias points at, so this
+	// is how a stored verdict can be traced back to the build behind it.
+	Model string `json:"model,omitempty"`
+}
+
+// DecisionRefusedError reports that a decision model declined to answer one
+// question. It is an error rather than an empty answer: a verdict built from a
+// question the model would not judge would be a guess.
+type DecisionRefusedError struct {
+	Provider string
+	Question string
+}
+
+func (e *DecisionRefusedError) Error() string {
+	return fmt.Sprintf("%s declined to answer decision question %q", e.Provider, e.Question)
 }
 
 // Decider is implemented by providers whose models answer questions about a

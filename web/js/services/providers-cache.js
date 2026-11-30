@@ -15,13 +15,21 @@ import { fetchJson } from './http.js';
 import { apiUrl } from '../utils/api-url.js';
 import { t } from '../../sdk/lib/i18n.js';
 
-/** `windowAssumed` marks a provider-wide fallback window (the server reported none and no catalogue entry knew the model); `providerContextWindow` is present only when the user overrode the window. */
-/** @typedef {{ id: string, contextWindow: number, maxOutputTokens: number, fromAPI: boolean, windowAssumed?: boolean, providerContextWindow?: number|null, inputModalities?: string[], streamsLiveUsage?: boolean }} ModelWithContext */
+/** `windowAssumed` marks a provider-wide fallback window (the server reported none and no catalogue entry knew the model); `providerContextWindow` is present only when the user overrode the window. `decides` marks a model that answers decision requests and cannot chat, which a provider offering both kinds sets on the models that decide. */
+/** @typedef {{ id: string, contextWindow: number, maxOutputTokens: number, fromAPI: boolean, windowAssumed?: boolean, providerContextWindow?: number|null, inputModalities?: string[], streamsLiveUsage?: boolean, decides?: boolean }} ModelWithContext */
 /** `spawnsLocalProcess` marks a provider Juggler runs as a subprocess in the conversation's own directory (the CLI agents), so it can only serve a workspace this machine can spawn into. */
 /** `switchTo` names a provider better suited to the server this one is pointed at (LocalAI aimed at LM Studio), for the UI to offer the switch. */
 /** @typedef {{ provider: string, displayName: string, reason: string }} ProviderSwitch */
 /** `decisions` marks a provider whose models answer decision requests (yes/no, choice and score questions) and `decisionOnly` one that cannot hold a conversation, so no chat picker may offer its models. Both are absent for a provider that only chats. */
 /** @typedef {{ name: string, displayName: string, description: string, authType: string, authSource?: string, authHint?: string, configKeyName: string, envVarName: string, apiKeyURL: string, keySource: string, available: boolean, spawnsLocalProcess?: boolean, decisions?: boolean, decisionOnly?: boolean, switchTo?: ProviderSwitch, modelsWithContext: ModelWithContext[] }} Provider */
+
+/**
+ * What the chat/decision rule reads of a provider and of its models. Structural,
+ * so the cache's full `Provider` and the model picker's narrower provider both
+ * fit, and so does a copy carrying fewer models.
+ * @typedef {{ decides?: boolean }} KindedModel
+ * @typedef {{ decisions?: boolean, decisionOnly?: boolean, modelsWithContext?: KindedModel[] }} KindedProvider
+ */
 
 /** @type {Provider[]} */
 let _cache = [];
@@ -51,6 +59,77 @@ wsService.on('providers-ready', (/** @type {unknown} */ ready) => {
   for (const fn of pending) fn(_cache);
 });
 
+/**
+ * Whether one model of a provider answers decision requests. The same rule as
+ * the server's (`ProviderInfo.ModelDecides`): every model of a decision-only
+ * provider, and the models a provider that offers both kinds marked `decides`.
+ * A provider that does not offer decisions has none, whatever its models say.
+ * @param {KindedProvider} provider - The provider the model belongs to.
+ * @param {KindedModel} model - The model.
+ * @returns {boolean} True for a decision model.
+ */
+export function modelDecides(provider, model) {
+  return !!provider.decisions && (!!provider.decisionOnly || !!model.decides);
+}
+
+/**
+ * Whether one model of a provider can hold a conversation: its provider chats
+ * and the model is not one of the provider's deciding ones.
+ * @param {KindedProvider} provider - The provider the model belongs to.
+ * @param {KindedModel} model - The model.
+ * @returns {boolean} True for a model a conversation may use.
+ */
+function modelChats(provider, model) {
+  return !provider.decisionOnly && !model.decides;
+}
+
+/**
+ * The provider as a chat picker may offer it: only the models that can chat,
+ * or null when it has none. A provider that loses nothing is returned as it is,
+ * so callers can tell by identity that nothing was removed.
+ * @template {KindedProvider} P
+ * @param {P} provider - A published provider.
+ * @returns {P | null} The provider with its chat models, or null.
+ */
+export function chatView(provider) {
+  const all = provider.modelsWithContext ?? [];
+  const kept = all.filter((m) => modelChats(provider, m));
+  if (kept.length === all.length) return provider.decisionOnly ? null : provider;
+  return kept.length ? { ...provider, modelsWithContext: kept } : null;
+}
+
+/**
+ * The provider as the decision-model picker may offer it: only the models that
+ * decide, or null when it has none.
+ * @template {KindedProvider} P
+ * @param {P} provider - A published provider.
+ * @returns {P | null} The provider with its decision models, or null.
+ */
+export function decisionView(provider) {
+  if (!provider.decisions) return null;
+  const all = provider.modelsWithContext ?? [];
+  const kept = all.filter((m) => modelDecides(provider, m));
+  if (kept.length === all.length) return provider;
+  return kept.length ? { ...provider, modelsWithContext: kept } : null;
+}
+
+/**
+ * Apply a view to a provider list, dropping the providers it returns null for.
+ * @template {KindedProvider} P
+ * @param {P[]} providers - Published providers.
+ * @param {(p: P) => P | null} view - chatView or decisionView.
+ * @returns {P[]} The providers as that view shows them.
+ */
+export function viewOf(providers, view) {
+  /** @type {P[]} */
+  const out = [];
+  for (const p of providers) {
+    const shown = view(p);
+    if (shown) out.push(shown);
+  }
+  return out;
+}
+
 const providersCache = {
   /**
    * Latest provider list. Returns `[]` until the first push arrives — most
@@ -63,22 +142,22 @@ const providersCache = {
   },
 
   /**
-   * The providers whose models can hold a conversation: everything but the
-   * decision-only ones. This is the list for any picker that chooses a model to
-   * chat with.
-   * @returns {Provider[]} Current cached providers that chat.
+   * The providers as a picker that chooses a model to chat with may offer them:
+   * a decision model cannot hold a conversation, so the decision-only providers
+   * are left out and so are the decision models of a provider that also chats.
+   * @returns {Provider[]} Current cached providers, with only their chat models.
    */
   getChat() {
-    return providersCache.get().filter((p) => !p.decisionOnly);
+    return viewOf(providersCache.get(), chatView);
   },
 
   /**
-   * The providers whose models answer decision requests, for the picker that
-   * chooses a decision model.
-   * @returns {Provider[]} Current cached providers that make decisions.
+   * The providers as the picker that chooses a decision model may offer them:
+   * only the models that answer decision requests.
+   * @returns {Provider[]} Current cached providers, with only their decision models.
    */
   getDecision() {
-    return providersCache.get().filter((p) => p.decisions);
+    return viewOf(providersCache.get(), decisionView);
   },
 
   /**

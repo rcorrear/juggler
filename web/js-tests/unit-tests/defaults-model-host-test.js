@@ -85,6 +85,24 @@ function decisionProvider() {
 }
 
 /**
+ * A provider that offers both kinds, as the server publishes OpenRouter: one chat
+ * model and one that answers decisions instead.
+ * @returns {any} The provider.
+ */
+function mixedProvider() {
+  return {
+    name: 'router',
+    displayName: 'Router',
+    available: true,
+    decisions: true,
+    modelsWithContext: [
+      { id: 'vendor/chat', displayName: 'Vendor chat', contextWindow: 128000 },
+      { id: 'vendor/decider-1', displayName: 'Vendor decider', contextWindow: 262144, decides: true },
+    ],
+  };
+}
+
+/**
  * A recorded request.
  * @typedef {{url: string, method: string, body: any}} Call
  */
@@ -570,6 +588,44 @@ export async function runTests(_ctx) {
       h.restore();
       document.querySelectorAll('.model-picker').forEach(node => node.remove());
     }
+  });
+
+  await run('one provider offering both kinds is split between the rows by model', async () => {
+    const opened = async (/** @type {string} */ container, /** @type {string} */ render) => {
+      document.querySelectorAll('.model-picker').forEach(node => node.remove());
+      const h = makeTab({ connect: true });
+      h.tab.providers = [...providers(), mixedProvider()];
+      try {
+        h.tab[render]();
+        /** @type {any} */ (h.host.querySelector(`${container} model-chip`)).button.click();
+        const picker = /** @type {any} */ (document.querySelector('.model-picker'));
+        assert(!!picker, `${container}: pressing the chip opens the picker`);
+        const offered = {
+          chat: !!picker.querySelector('.menu-item[data-model="vendor/chat"]'),
+          decider: !!picker.querySelector('.menu-item[data-model="vendor/decider-1"]'),
+        };
+        // Closed the way the other picker tests close theirs, so the next one can open.
+        picker.querySelector('[data-none]').click();
+        await new Promise(resolve => setTimeout(resolve, 0));
+        return offered;
+      } finally {
+        h.restore();
+        document.querySelectorAll('.model-picker').forEach(node => node.remove());
+      }
+    };
+
+    for (const [container, render] of /** @type {[string, string][]} */ ([
+      ['#default-model-field-container', 'renderDefaultModelField'],
+      ['#cheap-model-field-container', 'renderCheapModelField'],
+    ])) {
+      const offered = await opened(container, render);
+      assert(offered.chat, `${container}: the provider's chat model is offered`);
+      assert(!offered.decider, `${container}: its decision model cannot chat or write a title, so it must not be choosable here`);
+    }
+
+    const decision = await opened('#decision-model-field-container', 'renderDecisionModelField');
+    assert(decision.decider, 'the decision row offers the provider\'s decision model');
+    assert(!decision.chat, 'and not its chat model, which cannot answer a decision');
   });
 
   await run('the default and cheap pickers never offer a decision-only model', async () => {

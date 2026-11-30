@@ -10,8 +10,9 @@
  * every picker reads, flagged `decisionOnly`, so the client has to do the
  * excluding. Pinned here:
  *
- *   - the providers cache hands a chat picker only the providers that chat, and
- *     a decision picker only the ones that decide;
+ *   - the providers cache hands a chat picker only the models that chat, and a
+ *     decision picker only the ones that decide — per provider for a decision-only
+ *     one (Jev), and per model for one that offers both (OpenRouter);
  *   - a decision model alone does not count as "a provider is set up", because
  *     it cannot answer a message;
  *   - the composer's model selector never offers one, on first load or after a
@@ -59,6 +60,31 @@ const decisionProvider = (available = true) => ({
   decisionOnly: true,
   modelsWithContext: [{ id: 'jev-latest', displayName: 'Jev latest', contextWindow: 64000 }],
 });
+
+/**
+ * A provider that offers both kinds, as the server publishes OpenRouter: it
+ * chats, and the models it marks `decides` answer decision requests instead.
+ * @param {boolean} [available] - Whether it can serve.
+ * @returns {any} A provider status.
+ */
+const mixedProvider = (available = true) => ({
+  name: 'router',
+  displayName: 'Router',
+  available,
+  decisions: true,
+  modelsWithContext: [
+    { id: 'vendor/chat', displayName: 'Chat', contextWindow: 128000 },
+    { id: 'vendor/decider-1', displayName: 'Decider 1', contextWindow: 262144, decides: true },
+    { id: '~vendor/decider-latest', displayName: 'Decider latest', contextWindow: 262144, decides: true },
+  ],
+});
+
+/**
+ * The ids of every model a provider list offers, as `provider/model`.
+ * @param {any[]} list - Providers.
+ * @returns {string} The ids, comma-separated.
+ */
+const modelIds = (list) => list.flatMap((p) => p.modelsWithContext.map((/** @type {any} */ m) => `${p.name}/${m.id}`)).join();
 
 /**
  * Publish a provider list the way the server does.
@@ -115,8 +141,10 @@ export async function runTests(_ctx) {
 
   await run('a provider can decide and chat, and then appears in both', () => {
     push([{ ...chatProvider('both'), decisions: true }]);
-    assert(providersCache.getChat().length === 1 && providersCache.getDecision().length === 1,
-      'decisions without decisionOnly is a provider that does both');
+    assert(providersCache.getChat().length === 1, 'it chats');
+    // Nothing is marked deciding, so it has no decision model to offer: appearing
+    // in the decision picker needs a model that decides, not just the flag.
+    assert(providersCache.getDecision().length === 0, 'with no model marked deciding there is nothing to pick');
   });
 
   await run('a decision model alone is not "a provider is set up"', () => {
@@ -129,28 +157,69 @@ export async function runTests(_ctx) {
     assert(providersCache.hasAvailableProvider() === false, 'an unavailable chat provider does not');
   });
 
+  await run('a provider that offers both kinds is split model by model', () => {
+    push([chatProvider('a'), mixedProvider()]);
+    assert(modelIds(providersCache.getChat()) === 'a/a-model,router/vendor/chat',
+      `a chat picker gets the chat model of a mixed provider and none of its decision models, got ${modelIds(providersCache.getChat())}`);
+    assert(modelIds(providersCache.getDecision()) === 'router/vendor/decider-1,router/~vendor/decider-latest',
+      `a decision picker gets only the decision models, aliases included, got ${modelIds(providersCache.getDecision())}`);
+    assert(modelIds(providersCache.get()) === 'a/a-model,router/vendor/chat,router/vendor/decider-1,router/~vendor/decider-latest',
+      'get() is untouched, for the settings Providers tab and for labelling a model already in use');
+  });
+
+  await run('a decision-only provider needs no per-model mark', () => {
+    // Jev's models are not marked one by one: the provider says it for all of them.
+    push([decisionProvider()]);
+    assert(modelIds(providersCache.getDecision()) === 'jev/jev-latest', 'every model of a decision-only provider decides');
+    assert(providersCache.getChat().length === 0, 'and none of them chats');
+  });
+
+  await run('a model marked deciding on a provider that offers no decisions is not offered as one', () => {
+    // A stray mark must not turn a chat provider's model into a decision model.
+    const stray = { ...chatProvider('a'), modelsWithContext: [{ id: 'm', decides: true }] };
+    push([stray]);
+    assert(providersCache.getDecision().length === 0, 'the provider never declared decisions');
+  });
+
+  await run('a view hands back the provider itself when nothing was removed', () => {
+    const plain = chatProvider('a');
+    push([plain]);
+    assert(providersCache.getChat()[0] === plain, 'an untouched provider is passed through, not copied');
+    push([mixedProvider()]);
+    assert(providersCache.getChat()[0] !== providersCache.get()[0], 'a filtered provider is a copy');
+    assert(providersCache.get()[0]?.modelsWithContext?.length === 3, 'and the cached original keeps all of its models');
+  });
+
+  await run('a mixed provider with only decision models does not count as "a provider is set up"', () => {
+    const decisionsOnly = { ...mixedProvider(), modelsWithContext: [{ id: 'd', decides: true, contextWindow: 1000 }] };
+    push([decisionsOnly]);
+    assert(providersCache.hasAvailableProvider() === false, 'it has no model a message can be sent to');
+    push([mixedProvider()]);
+    assert(providersCache.hasAvailableProvider() === true, 'with a chat model it does');
+  });
+
   await run('the model selector never offers a decision model, on load or after a push', () => {
     const selector = /** @type {any} */ (document.createElement('model-selector'));
     selector.fetchProviders = async () => {};
     selector._refreshProvidersInBackground = () => {};
-    selector.providers = [chatProvider('a'), decisionProvider()];
+    selector.providers = [chatProvider('a'), decisionProvider(), mixedProvider()];
     document.body.appendChild(selector);
     try {
-      assert(names(selector._offerableProviders()).join() === 'a',
-        `the offered list drops the decision model, got ${names(selector._offerableProviders())}`);
+      assert(modelIds(selector._offerableProviders()) === 'a/a-model,router/vendor/chat',
+        `the offered list drops every decision model, got ${modelIds(selector._offerableProviders())}`);
 
       // A workspace that cannot host a local provider rewrites the list; the
       // decision model must stay out of it as well.
       selector.conversation = { workspaceHostsLocalProviders: false, isTurnActive: () => false };
-      assert(names(selector._offerableProviders()).join() === 'a', 'still dropped when the list is rewritten for a workspace');
+      assert(modelIds(selector._offerableProviders()) === 'a/a-model,router/vendor/chat', 'still dropped when the list is rewritten for a workspace');
 
       // A push from the server replaces the list wholesale; the open picker must
       // be given the filtered one, not the raw push.
       const picker = { providers: [], refresh() {} };
       selector._picker = picker;
-      push([chatProvider('a'), chatProvider('c'), decisionProvider()]);
-      assert(names(picker.providers).join() === 'a,c',
-        `a push must not hand the open picker the decision model, got ${names(picker.providers)}`);
+      push([chatProvider('a'), chatProvider('c'), decisionProvider(), mixedProvider()]);
+      assert(modelIds(picker.providers) === 'a/a-model,c/c-model,router/vendor/chat',
+        `a push must not hand the open picker a decision model, got ${modelIds(picker.providers)}`);
     } finally {
       selector._picker = null;
       selector.remove();

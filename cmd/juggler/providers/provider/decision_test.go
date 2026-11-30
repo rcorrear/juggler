@@ -278,3 +278,38 @@ func TestInitializeProviderExposesCheckedDecider(t *testing.T) {
 		t.Fatalf("info = %+v, want a decisions-only provider", info)
 	}
 }
+
+// Whether a model chats or decides is a per-model question for a provider that
+// offers both, and the provider's own flags answer it for one that offers only
+// one kind. Every picker and gate reads these two methods, so they are the rule.
+func TestModelChatsAndDecidesFollowTheProviderAndTheModel(t *testing.T) {
+	chatOnly := ProviderInfo{}
+	decisionOnly := ProviderInfo{Decisions: true, DecisionOnly: true}
+	mixed := ProviderInfo{Decisions: true}
+
+	cases := []struct {
+		name         string
+		info         ProviderInfo
+		marked       bool
+		chats, decid bool
+	}{
+		{"chat-only provider, any model", chatOnly, false, true, false},
+		{"decision-only provider, unmarked model", decisionOnly, false, false, true},
+		{"decision-only provider, marked model", decisionOnly, true, false, true},
+		{"mixed provider, chat model", mixed, false, true, false},
+		{"mixed provider, deciding model", mixed, true, false, true},
+		// A mark on a provider that declared no decisions is a listing bug; it must
+		// not make the model offerable as a decision model.
+		{"chat-only provider, stray mark", chatOnly, true, false, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := c.info.ModelChats(c.marked); got != c.chats {
+				t.Errorf("ModelChats = %v, want %v", got, c.chats)
+			}
+			if got := c.info.ModelDecides(c.marked); got != c.decid {
+				t.Errorf("ModelDecides = %v, want %v", got, c.decid)
+			}
+		})
+	}
+}

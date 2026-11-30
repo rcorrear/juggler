@@ -481,8 +481,8 @@ func New(cfg Config) (*Server, error) {
 		skillsAPI:         skillsAPI,
 		skillsRegistryAPI: handlers.NewSkillsRegistryAPI(s.ProjectPath, skillsAPI),
 		configAPI:         configAPI,
-		modelPrefsAPI:     handlers.NewModelPreferencesAPI(defaultModelStore, cheapModelStore, recentModels, s.resolveDefaultModel),
-		decisionModelAPI:  handlers.NewDecisionModelAPI(decisionModelStore),
+		modelPrefsAPI:     handlers.NewModelPreferencesAPI(defaultModelStore, cheapModelStore, recentModels, s.resolveDefaultModel).WithModelDecides(s.modelDecides),
+		decisionModelAPI:  handlers.NewDecisionModelAPI(decisionModelStore).WithModelDecides(s.modelDecides),
 
 		systemPromptPresetsAPI: handlers.NewSystemPromptPresetsAPI(systemPromptPresetStore),
 	}

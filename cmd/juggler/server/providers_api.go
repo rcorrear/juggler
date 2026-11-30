@@ -88,6 +88,12 @@ type ModelWithContext struct {
 	// others keep the end-of-turn blob anchor. Provider-declared, surfaced per
 	// model so the client reads it off the model config.
 	StreamsLiveUsage bool `json:"streamsLiveUsage,omitempty"`
+	// Decides is true when this model answers decision requests and cannot chat
+	// (provider.ProviderInfo.ModelDecides): the models a mixed provider marked,
+	// and every model of a decision-only one. It is the one field a client needs,
+	// so no picker has to reason about provider-level flags. Chat pickers skip
+	// these, the decision picker offers only them, and the settings list tags them.
+	Decides bool `json:"decides,omitempty"`
 }
 
 // ProviderStatus is one provider's published state.
@@ -148,6 +154,19 @@ type ProviderStatus struct {
 	// nearly every provider, and for any provider that is switched off.
 	SwitchTo          *ProviderSwitch    `json:"switchTo,omitempty"`
 	ModelsWithContext []ModelWithContext `json:"modelsWithContext"`
+}
+
+// modelDecides reports whether m, one of p's models, answers decision requests.
+// It reads the provider's flags as well as the model's own mark, so a
+// decision-only provider's models decide whether or not each was marked, which
+// is the same rule as provider.ProviderInfo.ModelDecides.
+func (p ProviderStatus) modelDecides(m ModelWithContext) bool {
+	return p.Decisions && (p.DecisionOnly || m.Decides)
+}
+
+// modelChats reports whether m, one of p's models, can hold a conversation.
+func (p ProviderStatus) modelChats(m ModelWithContext) bool {
+	return !p.DecisionOnly && !m.Decides
 }
 
 // applyModelLimits replaces a published model's token limits with the user's
@@ -214,6 +233,7 @@ func publishedModels(pInfo provider.ProviderInfo, modelInfos []provider.ModelInf
 			DefaultServiceTier:   modelInfo.DefaultServiceTier,
 			Hidden:               settings.IsModelHidden(pInfo.Name, modelInfo.ID),
 			StreamsLiveUsage:     pInfo.StreamsLiveUsage,
+			Decides:              pInfo.ModelDecides(modelInfo.Decides),
 		}, settings.ModelLimitsFor(pInfo.Name, modelInfo.ID)), modelInfo.MaxOutputDerived))
 	}
 	return models
@@ -237,6 +257,7 @@ func modelContextFallbacks(pInfo provider.ProviderInfo, settings core.GlobalSett
 			WindowAssumed:    pInfo.StaticWindowsAssumed,
 			Hidden:           settings.IsModelHidden(pInfo.Name, id),
 			StreamsLiveUsage: pInfo.StreamsLiveUsage,
+			Decides:          pInfo.ModelDecides(false),
 		}, settings.ModelLimitsFor(pInfo.Name, id)), false))
 	}
 	return models
@@ -616,10 +637,11 @@ func preferredAvailableModel(providers []ProviderStatus, defaultModels func(prov
 	for _, p := range providers {
 		// A provider qualifies only on models the user can actually choose, so
 		// one whose whole catalogue is hidden drops out rather than seeding new
-		// conversations with a model the menu refuses to offer. A provider that
-		// cannot chat drops out for the same reason: the default is a model to
+		// conversations with a model the menu refuses to offer. A model that cannot
+		// chat never counts (firstVisibleModel), so a provider with nothing but
+		// decision models drops out for the same reason: the default is a model to
 		// hold a conversation on.
-		if p.Available && !p.DecisionOnly && firstVisibleModel(p) != "" {
+		if p.Available && firstVisibleModel(p) != "" {
 			candidates = append(candidates, p)
 		}
 	}
@@ -647,6 +669,7 @@ func preferredAvailableModel(providers []ProviderStatus, defaultModels func(prov
 // not hidden, or "". When p's list came from its live catalog, a built-in
 // stand-in (FromAPI false) does not count: it is listed whether or not the
 // account can call it, and a default is spent without the user choosing it.
+// A model that cannot chat does not count either.
 func firstListedModel(p ProviderStatus, wanted []string) string {
 	live := false
 	for _, m := range p.ModelsWithContext {
@@ -657,7 +680,7 @@ func firstListedModel(p ProviderStatus, wanted []string) string {
 	}
 	for _, id := range wanted {
 		for _, m := range p.ModelsWithContext {
-			if m.ID == id && !m.Hidden && (m.FromAPI || !live) {
+			if m.ID == id && !m.Hidden && p.modelChats(m) && (m.FromAPI || !live) {
 				return m.ID
 			}
 		}
@@ -675,11 +698,12 @@ func providerDefaultModels(providerName string) []string {
 	return info.DefaultModels
 }
 
-// firstVisibleModel returns the id of the provider's first model the user has
-// not hidden, or "" when every one of them is hidden.
+// firstVisibleModel returns the id of the provider's first model that can chat
+// and the user has not hidden, or "" when there is none. A decision model is
+// skipped: this picks a model to hold a conversation on.
 func firstVisibleModel(p ProviderStatus) string {
 	for _, m := range p.ModelsWithContext {
-		if !m.Hidden {
+		if !m.Hidden && p.modelChats(m) {
 			return m.ID
 		}
 	}
@@ -722,7 +746,43 @@ func (s *Server) providerAvailable(providerName string) bool {
 // then falls back to a prefix match so a family hint ("claude-haiku-4-5") lands
 // on the dated id the API actually publishes ("claude-haiku-4-5-20251001").
 // ok=false when the provider is unavailable or exposes no matching model.
+//
+// Only models that can chat match: this is the lookup for a model that will hold
+// a conversation. liveDecisionModelMatch is its counterpart for a decision model,
+// and the two never cross, so a prefix cannot land on the other kind.
 func (s *Server) liveModelMatch(providerName, wantID string) (string, bool) {
+	return s.matchLiveModel(providerName, wantID, ProviderStatus.modelChats)
+}
+
+// liveDecisionModelMatch is liveModelMatch for a decision model: it matches only
+// models that answer decision requests.
+func (s *Server) liveDecisionModelMatch(providerName, wantID string) (string, bool) {
+	return s.matchLiveModel(providerName, wantID, ProviderStatus.modelDecides)
+}
+
+// modelDecides reports whether providerName's modelID answers decision requests
+// rather than holding a conversation. A model the live list does not carry is
+// judged by its provider alone: every model of a decision-only provider decides,
+// while an unlisted model of a mixed provider is not known to.
+func (s *Server) modelDecides(providerName, modelID string) bool {
+	for _, p := range s.cachedProviders() {
+		if p.Name != providerName {
+			continue
+		}
+		for _, m := range p.ModelsWithContext {
+			if m.ID == modelID {
+				return p.modelDecides(m)
+			}
+		}
+		break
+	}
+	info, found := provider.GetProviderInfo(providerName)
+	return found && info.Decisions && info.DecisionOnly
+}
+
+// matchLiveModel is the shared body of liveModelMatch and liveDecisionModelMatch;
+// accept says which of the provider's models are candidates.
+func (s *Server) matchLiveModel(providerName, wantID string, accept func(ProviderStatus, ModelWithContext) bool) (string, bool) {
 	if wantID == "" {
 		return "", false
 	}
@@ -737,12 +797,12 @@ func (s *Server) liveModelMatch(providerName, wantID string) (string, bool) {
 		// resolved on the user's behalf, so it must never land on a model they
 		// turned off.
 		for _, m := range p.ModelsWithContext {
-			if m.ID == wantID && !m.Hidden {
+			if m.ID == wantID && !m.Hidden && accept(p, m) {
 				return m.ID, true
 			}
 		}
 		for _, m := range p.ModelsWithContext {
-			if strings.HasPrefix(m.ID, wantID) && !m.Hidden {
+			if strings.HasPrefix(m.ID, wantID) && !m.Hidden && accept(p, m) {
 				return m.ID, true
 			}
 		}
@@ -794,7 +854,7 @@ func (s *Server) resolveCheapModel(ctx context.Context, primary core.ModelRef) (
 			if stored.Disabled {
 				return core.ModelRef{}, false
 			}
-			if stored.Provider != "" && stored.Model != "" && s.providerAvailable(stored.Provider) {
+			if stored.Provider != "" && stored.Model != "" && s.providerAvailable(stored.Provider) && !s.modelDecides(stored.Provider, stored.Model) {
 				return stored.ModelRef, true
 			}
 			// Pinned but unavailable: fall through to auto-derive rather than

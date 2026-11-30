@@ -101,7 +101,7 @@ func (s *Server) resolveLLMDecideModel(ctx context.Context, raw json.RawMessage)
 	if info, found := provider.GetProviderInfo(obj.Provider); !found || !info.Decisions {
 		return core.ModelRef{}, msg.NewError("{provider} does not offer decision models", "provider", obj.Provider)
 	}
-	concrete, ok := s.liveModelMatch(obj.Provider, obj.Model)
+	concrete, ok := s.liveDecisionModelMatch(obj.Provider, obj.Model)
 	if !ok {
 		return core.ModelRef{}, msg.NewError("model not available: {provider}/{model}", "provider", obj.Provider, "model", obj.Model)
 	}

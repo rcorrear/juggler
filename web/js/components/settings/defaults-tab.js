@@ -32,6 +32,7 @@ import { showAlert } from '../modal-dialog.js';
 import { getAppSession } from '../../utils/app-session.js';
 import { t } from '../../../sdk/lib/i18n.js';
 import { providerAuthHint } from '../../utils/provider-text.js';
+import { chatView, decisionView, viewOf } from '../../services/providers-cache.js';
 
 /**
  * Popup id shared by both model rows, so opening one row's picker closes the
@@ -815,23 +816,25 @@ export class DefaultsTab {
   }
 
   /**
-   * The providers a chat model can be chosen from: every one that can hold a
-   * conversation. A decision-only provider is left out of the default and cheap
-   * pickers, whose models are used to write text.
+   * The providers a chat model can be chosen from, each with only the models that
+   * can hold a conversation. A decision model is left out of the default and
+   * cheap pickers, whose models are used to write text — a decision-only
+   * provider entirely, and the decision models of one that also chats.
    * @returns {any[]} The chat providers.
    * @private
    */
   _chatProviders() {
-    return this.providers.filter((/** @type {any} */ p) => !p.decisionOnly);
+    return viewOf(this.providers, chatView);
   }
 
   /**
-   * The providers a decision model can be chosen from.
+   * The providers a decision model can be chosen from, each with only the models
+   * that answer decision requests.
    * @returns {any[]} The providers that make decisions.
    * @private
    */
   _decisionProviders() {
-    return this.providers.filter((/** @type {any} */ p) => p.decisions);
+    return viewOf(this.providers, decisionView);
   }
 
   /**

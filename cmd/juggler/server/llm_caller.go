@@ -264,6 +264,15 @@ func (s *Server) createLLMCaller() worker.LLMCallFunc {
 		worker.NewAssetStore(s.convDir).ResolveForModel(req.ConversationID, req.Messages)
 		worker.CapImagesForModel(req.Messages)
 
+		// A decision model answers questions and cannot hold a conversation. The
+		// pickers never offer one, but a conversation can still name it (a stale
+		// config, a hand-edited doc), and the service would answer with an error
+		// that says nothing of why. Refused as a validation failure so the user is
+		// told to pick another model, as for a provider that cannot run.
+		if s.modelDecides(req.ModelConfig.Provider, req.ModelConfig.Model) {
+			return nil, fmt.Errorf("%w: %s only answers decisions and cannot hold a conversation", worker.ErrProviderUnavailable, req.ModelConfig.Model)
+		}
+
 		// Get credentials
 		creds, err := core.NewCredentialsStore()
 		if err != nil {

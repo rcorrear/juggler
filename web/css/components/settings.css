@@ -172,6 +172,18 @@ settings-panel .settings-model-visibility-row .model-window-assumed {
     color: var(--accent-orange);
 }
 
+/* "Decision" beside a model that answers questions instead of writing text. A
+   lozenge (patterns/item-badge.css) would shout down a list where it can mark
+   dozens of rows, so it is the quiet kind: small, muted, outlined. */
+settings-panel .settings-model-visibility-row .settings-model-visibility-kind {
+    flex-shrink: 0;
+    padding: 0 var(--space-4);
+    border: 0.0625rem solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    font-size: var(--font-size-xs);
+    color: var(--text-tertiary);
+}
+
 /* The field is .field-input .field-input-sm. */
 settings-panel .settings-model-visibility-filter {
     width: 100%;

@@ -43,6 +43,13 @@ func (s *Server) QuickDecide(ctx context.Context, req QuickDecideRequest) (provi
 	if err := req.Request.Validate(); err != nil {
 		return provider.DecisionResult{}, fmt.Errorf("quick decide: %w", err)
 	}
+	// Checked before a pool slot is taken or a provider started. A provider that
+	// decides for some of its models (OpenRouter) chats with the rest, and asking
+	// one of those for a decision would only fail at the service, in its words
+	// rather than ours. A provider with no decision models at all lands here too.
+	if !s.modelDecides(req.Model.Provider, req.Model.Model) {
+		return provider.DecisionResult{}, fmt.Errorf("quick decide: model %q of provider %q does not make decisions", req.Model.Model, req.Model.Provider)
+	}
 
 	prov, release, err := s.outOfBandProvider(ctx, "quick decide", req.Model)
 	if err != nil {

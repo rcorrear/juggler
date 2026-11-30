@@ -26,10 +26,11 @@
 import { assert, waitFor } from '../utilities/test-helpers.js';
 import { budgetFor } from '../utilities/test-deadline.js';
 import { isolateFocus } from '../utilities/isolate-focus.js';
-import { setLocale } from '../../sdk/lib/i18n.js';
+import { setLocale, isPseudoLocalized, PSEUDO_LOCALE } from '../../sdk/lib/i18n.js';
 import wsService from '../../js/services/websocket.js';
 import { ProvidersTab } from '../../js/components/settings/providers-tab.js';
 import { accountsBackend } from '../utilities/accounts-backend.js';
+import { underPseudoLocale, assertPseudoLocalized } from '../utilities/pseudo-locale.js';
 import '../../js/components/settings-panel.js';
 
 /**
@@ -211,11 +212,11 @@ export async function runTests(_ctx) {
    * The tab renders under English: with no UI locale chosen, numbers format
    * for the runtime's default locale, and a C/POSIX runner groups nothing
    * ("32768" where these cases look for "32,768").
-   * @param {{reject?: boolean, provider?: any}} opts - `provider` replaces the fixture.
+   * @param {{reject?: boolean, provider?: any, locale?: string}} opts - `provider` replaces the fixture; `locale` replaces English.
    * @param {(host: HTMLElement, backend: ReturnType<typeof installFetch>, tab: any) => Promise<void>} body
    */
   const withTab = async (opts, body) => {
-    const previousLocale = setLocale('en');
+    const previousLocale = setLocale(opts.locale || 'en');
     const provider = opts.provider || providerFixture();
     const backend = installFetch([provider], opts);
     const host = document.createElement('div');
@@ -644,6 +645,65 @@ export async function runTests(_ctx) {
       backend.restore();
       setLocale(previousLocale);
     }
+  });
+
+  // A provider that offers both kinds of model (OpenRouter) lists them in one
+  // catalogue, so the settings list has to say which are which. The tag reads the
+  // same rule the pickers do, so a decision-only provider's models carry it
+  // without being marked one by one, and a chat model never does.
+  const decisionFixture = (/** @type {object} */ over = {}) => ({
+    ...providerFixture(),
+    decisions: true,
+    modelsWithContext: [
+      { id: 'vendor/chat', contextWindow: 128000, maxOutputTokens: 16384, fromAPI: true },
+      { id: 'vendor/decider-1', contextWindow: 262144, maxOutputTokens: 0, fromAPI: true, decides: true },
+    ],
+    ...over,
+  });
+  const kindTag = (/** @type {HTMLElement} */ host, /** @type {string} */ id) =>
+    host.querySelector(`[data-model="${id}"] .settings-model-visibility-kind`);
+
+  await run('a decision model is tagged in the model list and a chat model is not', async () => {
+    await withTab({ provider: decisionFixture() }, async (host) => {
+      const tag = kindTag(host, 'vendor/decider-1');
+      assert(tag, 'the decision model has no tag');
+      assert(tag.textContent === 'Decision', `the tag reads ${JSON.stringify(tag.textContent)}`);
+      assert(tag.title.length > 0, 'the tag explains itself in its tooltip');
+      assert(!kindTag(host, 'vendor/chat'), 'a chat model of the same provider must not carry it');
+      // The tag sits beside the label, never inside it: a click on it must not
+      // flip the checkbox and hide the model.
+      assert(!tag.closest('label'), 'the tag is inside the label, so clicking it would toggle the model');
+    });
+  });
+
+  await run('every model of a decision-only provider is tagged without being marked', async () => {
+    const decisionOnly = decisionFixture({
+      decisionOnly: true,
+      modelsWithContext: [{ id: 'jev-latest', contextWindow: 64000, maxOutputTokens: 0 }],
+    });
+    await withTab({ provider: decisionOnly }, async (host) => {
+      assert(kindTag(host, 'jev-latest'), 'a decision-only provider\'s model carries the tag');
+    });
+  });
+
+  await run('a provider that offers no decisions shows no tags, whatever its models say', async () => {
+    const plain = decisionFixture({ decisions: false });
+    await withTab({ provider: plain }, async (host) => {
+      assert(!host.querySelector('.settings-model-visibility-kind'), 'a stray mark on a chat provider must not tag anything');
+    });
+    await withTab({ provider: providerFixture() }, async (host) => {
+      assert(!host.querySelector('.settings-model-visibility-kind'), 'an ordinary provider shows no tags');
+    });
+  });
+
+  await run('en-XA: the decision tag and its tooltip are translated', async () => {
+    await underPseudoLocale('model-limits-test', async () => {
+      await withTab({ provider: decisionFixture(), locale: PSEUDO_LOCALE }, async (host) => {
+        const tag = /** @type {HTMLElement} */ (kindTag(host, 'vendor/decider-1'));
+        assertPseudoLocalized(tag, { where: 'the decision tag' });
+        assert(isPseudoLocalized(tag.title), `the tooltip is plain English: ${tag.title}`);
+      });
+    });
   });
 
   return { passed, failed, errors };

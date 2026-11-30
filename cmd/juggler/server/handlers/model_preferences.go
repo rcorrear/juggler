@@ -26,6 +26,10 @@ type ModelPreferencesAPI struct {
 	// resolveDefault answers which model a new conversation gets: the stored
 	// default, or one the server derives from the providers available now.
 	resolveDefault func(ctx context.Context) (core.ModelRef, bool)
+	// modelDecides says whether a provider's model is a decision model, so a
+	// default or cheap model that cannot chat is refused. Nil judges by the
+	// provider alone.
+	modelDecides ModelDecidesFunc
 }
 
 // NewModelPreferencesAPI creates a ModelPreferencesAPI. A nil cheap or recent
@@ -43,6 +47,13 @@ func NewModelPreferencesAPI(
 		recentModels:   recentModels,
 		resolveDefault: resolveDefault,
 	}
+}
+
+// WithModelDecides sets the per-model check the default and cheap model routes
+// apply on top of the provider's own, and returns the API.
+func (api *ModelPreferencesAPI) WithModelDecides(f ModelDecidesFunc) *ModelPreferencesAPI {
+	api.modelDecides = f
+	return api
 }
 
 // HandleGetDefaultModel returns the concrete {provider, model, thinking?} a new
@@ -85,7 +96,7 @@ func (api *ModelPreferencesAPI) HandleSetDefaultModel(w http.ResponseWriter, r *
 	if !ok {
 		return
 	}
-	if err := ChatOnlyError(req.Provider); err != nil {
+	if err := ChatOnlyError(req.Provider, req.Model, api.modelDecides); err != nil {
 		WriteErr(w, r, http.StatusBadRequest, err)
 		return
 	}
@@ -112,7 +123,7 @@ func (api *ModelPreferencesAPI) HandleSetCheapModel(w http.ResponseWriter, r *ht
 	if !ok {
 		return
 	}
-	if err := ChatOnlyError(req.Provider); err != nil {
+	if err := ChatOnlyError(req.Provider, req.Model, api.modelDecides); err != nil {
 		WriteErr(w, r, http.StatusBadRequest, err)
 		return
 	}

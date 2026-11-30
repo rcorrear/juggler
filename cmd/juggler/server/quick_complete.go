@@ -122,6 +122,9 @@ func (s *Server) QuickComplete(ctx context.Context, req QuickCompleteRequest) (Q
 	if strings.TrimSpace(req.Prompt) == "" {
 		return QuickCompleteResult{}, fmt.Errorf("quick complete: empty prompt")
 	}
+	if s.modelDecides(req.Model.Provider, req.Model.Model) {
+		return QuickCompleteResult{}, fmt.Errorf("quick complete: model %q of %q only answers decisions and cannot write text", req.Model.Model, req.Model.Provider)
+	}
 
 	prov, release, err := s.outOfBandProvider(ctx, "quick complete", req.Model)
 	if err != nil {

@@ -19,6 +19,7 @@ import * as settingsApi from '../../services/settings-api.js';
 import { httpErrorText } from '../../services/http.js';
 import { sortModelsByVersion } from '../../utils/model-filter.js';
 import { formatTokens } from '../../utils/format.js';
+import { modelDecides } from '../../services/providers-cache.js';
 import { t, formatNumber } from '../../../sdk/lib/i18n.js';
 
 /**
@@ -376,6 +377,19 @@ export function buildModelVisibilityRow(provider, registerUpdater) {
     toggle.appendChild(box);
     toggle.appendChild(name);
     row.appendChild(toggle);
+
+    // Names a model that answers questions instead of writing text, so a long
+    // list from a provider that offers both kinds (OpenRouter) says which is
+    // which. Read off the same rule the pickers use, so a decision-only
+    // provider's models carry it without being marked one by one. Outside the
+    // label, like the assumed marker, so clicking it never hides the model.
+    if (modelDecides(provider, /** @type {any} */ (model))) {
+      const tag = document.createElement('span');
+      tag.className = 'settings-model-visibility-kind';
+      tag.textContent = t('Decision');
+      tag.title = t('Answers yes/no, choice and score questions with probabilities instead of writing text. Offered where a decision model is chosen, never for chat.');
+      row.appendChild(tag);
+    }
 
     const limitFields = document.createElement('span');
     limitFields.className = 'model-limit-fields';

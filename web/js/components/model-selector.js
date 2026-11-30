@@ -23,7 +23,7 @@
 import JugglerElement from './juggler-element.js';
 import { presentPopup } from '../utils/popup-surface.js';
 import wsService from '../services/websocket.js';
-import providersCache from '../services/providers-cache.js';
+import providersCache, { chatView, viewOf } from '../services/providers-cache.js';
 import connectionStatus from '../services/connection-status.js';
 import recentModels from '../services/recent-models.js';
 import { buildModelConfig, sameModelConfig } from '../model/model-config.js';
@@ -361,8 +361,9 @@ class ModelSelector extends JugglerElement {
    * @private
    */
   _offerableProviders() {
-    // A decision model cannot hold a conversation, so it is never offered here.
-    const chat = this.providers.filter((provider) => !provider.decisionOnly);
+    // A decision model cannot hold a conversation, so it is never offered here:
+    // not a decision-only provider, nor the decision models of one that also chats.
+    const chat = viewOf(this.providers, chatView);
     const conversation = this._messageThread?.conversation || this.conversation;
     if (!conversation || conversation.workspaceHostsLocalProviders !== false) return chat;
     return chat.map((provider) => (

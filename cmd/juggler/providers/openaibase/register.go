@@ -140,6 +140,15 @@ type Descriptor struct {
 	// for providers whose account plan exposes a custom endpoint.
 	UsageStatsOverride func(ctx context.Context, credential string, headers map[string]string) (provider.UsageStats, error)
 
+	// DecideOverride, if non-nil, makes the provider offer decisions as well as
+	// chat: it answers a decision request for one of the provider's decision
+	// models (the ones its model list marks ModelInfo.Decides). baseURL is the
+	// endpoint the client was built against, and model the one it was opened for.
+	// A provider that sets this reports ProviderInfo.Decisions without
+	// DecisionOnly, and its client implements provider.Decider; one that does not
+	// is never offered as a decision provider.
+	DecideOverride func(ctx context.Context, call DecideCall, req provider.DecisionRequest) (provider.DecisionResult, error)
+
 	// LiveUsageUnsupported opts a provider OUT of the live-growing footer token
 	// meter. The OpenAI-compatible wire reports authoritative per-call prompt
 	// usage (final-chunk `usage` on Chat Completions, `response.completed` usage
@@ -165,6 +174,15 @@ type Descriptor struct {
 	// registration. Merged under any per-request cfg.Headers, same as Headers.
 	HeadersFunc   func() map[string]string
 	APIKeyDefault string // Fallback when cfg.APIKey is empty (keyless providers).
+}
+
+// DecideCall is what a Descriptor.DecideOverride is told about the client it
+// serves: where it points, who it speaks as, and which model it was opened for.
+type DecideCall struct {
+	BaseURL    string
+	Credential string
+	Headers    map[string]string
+	Model      string
 }
 
 // Register wires a Descriptor into the provider registry. Each provider
@@ -223,6 +241,9 @@ func Build(d Descriptor) (provider.ProviderInfo, provider.ProviderInitializer) {
 		// which the stream loop re-emits as a transient usage chunk; the footer
 		// meter can grow against it live. On by default, opt-out per descriptor.
 		StreamsLiveUsage: !d.LiveUsageUnsupported,
+		// A provider that can answer decisions chats as well, so it is never
+		// DecisionOnly: which of its models decide is the model list's to say.
+		Decisions: d.DecideOverride != nil,
 	}
 	switch {
 	case capsSynthesised:
@@ -315,11 +336,20 @@ func Build(d Descriptor) (provider.ProviderInfo, provider.ProviderInitializer) {
 			Client:     base,
 			desc:       d,
 			baseURL:    baseURL,
+			model:      cfg.Model,
 			credential: firstNonEmpty(cfg.APIKey, cfg.BearerToken),
 			headers:    cfg.Headers,
 		}
-		if d.UsageStatsOverride != nil {
+		// Each wrapper adds one capability, and only for a descriptor that has it:
+		// a method on openAICompatClient itself would make every OpenAI-compatible
+		// provider claim to report usage and to decide.
+		switch {
+		case d.UsageStatsOverride != nil && d.DecideOverride != nil:
+			return &decidingUsageClient{usageOpenAICompatClient: &usageOpenAICompatClient{openAICompatClient: client}}, nil
+		case d.UsageStatsOverride != nil:
 			return &usageOpenAICompatClient{openAICompatClient: client}, nil
+		case d.DecideOverride != nil:
+			return &decidingClient{openAICompatClient: client}, nil
 		}
 		return client, nil
 	}
@@ -417,6 +447,7 @@ type openAICompatClient struct {
 	// listing may consult — see fillWindowsFromCapabilities — are reached on
 	// the server that is actually serving this client.
 	baseURL    string
+	model      string
 	credential string
 	headers    map[string]string
 }
@@ -478,3 +509,33 @@ type usageOpenAICompatClient struct {
 func (c *usageOpenAICompatClient) UsageStats(ctx context.Context) (provider.UsageStats, error) {
 	return c.desc.UsageStatsOverride(ctx, c.credential, c.headers)
 }
+
+// decide answers req through the descriptor's DecideOverride for the model this
+// client was opened for.
+func (c *openAICompatClient) decide(ctx context.Context, req provider.DecisionRequest) (provider.DecisionResult, error) {
+	return c.desc.DecideOverride(ctx, DecideCall{BaseURL: c.baseURL, Credential: c.credential, Headers: c.headers, Model: c.model}, req)
+}
+
+// decidingClient is the client of a descriptor with a DecideOverride: it chats
+// like any other and also makes decisions.
+type decidingClient struct {
+	*openAICompatClient
+}
+
+func (c *decidingClient) Decide(ctx context.Context, req provider.DecisionRequest) (provider.DecisionResult, error) {
+	return c.decide(ctx, req)
+}
+
+// decidingUsageClient is decidingClient for a descriptor that also reports usage.
+type decidingUsageClient struct {
+	*usageOpenAICompatClient
+}
+
+func (c *decidingUsageClient) Decide(ctx context.Context, req provider.DecisionRequest) (provider.DecisionResult, error) {
+	return c.decide(ctx, req)
+}
+
+var (
+	_ provider.Decider = (*decidingClient)(nil)
+	_ provider.Decider = (*decidingUsageClient)(nil)
+)

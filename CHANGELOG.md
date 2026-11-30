@@ -6,6 +6,7 @@ the current release). The project follows semantic versioning.
 
 ## [Unreleased]
 
+- OpenRouter's decision models, like Jev, can be chosen as the decision model
 - LAN servers can be listed and opened from https://juggler.studio/sessions in any browser on your network
 - Pinboard redesigned: colour-coded side rail, card picker, tabs in a popped-out board's title bar
 - Pinboard can be docked beside the conversation and stay open across launches
@@ -56,6 +57,7 @@ the current release). The project follows semantic versioning.
 - Added a prompt history button: search, reuse or delete past prompts; ⌘S/Ctrl+S sets a draft aside
 - Windows: Update & restart reopens Juggler; an update that fails offers the installer
 - Launching Juggler while it runs opens a new window; Windows taskbar menu adds New Window
+%%%%%%% diff from: ykotwlrk f9f3f0cd "Fixed workspace boxes jumping when the tab they sat behind was closed" (parents of rebased revision)
 - Skills with 'disable-model-invocation: true' are yours to start with $name, never the model's
 - Open projects in another window directly from the project chooser
 - Clearing a prompt with Escape keeps its images in the prompt history

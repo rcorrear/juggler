@@ -77,6 +77,7 @@ const RECENT_LIMIT = 6;
  * @property {string} [defaultThinkingLevel] - Level used when a turn carries none.
  * @property {{id: string, name?: string, description?: string}[]} [serviceTiers] - Non-standard serving classes.
  * @property {boolean} [hidden] - True when the user turned this model off in settings.
+ * @property {boolean} [decides] - True when the model answers decision requests and cannot chat; set on the decision models of a provider that offers both kinds.
  * @typedef {object} PickerProvider
  * @property {string} name - Provider name (e.g. "anthropic").
  * @property {string} displayName - Display name (e.g. "Anthropic (API)").

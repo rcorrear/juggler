@@ -96,12 +96,17 @@ func (s *Server) detectOnboarding(probes onboardingProbes) onboardingDetection {
 
 // anyProviderAvailable mirrors the client's own completion test: a provider that
 // is available but lists no model cannot start a conversation, so it does not
-// count as set up. Neither does one that cannot hold a conversation at all, such
-// as a decision model.
+// count as set up. Neither does one whose models cannot hold a conversation, such
+// as a decision model: only a model that can chat counts.
 func (s *Server) anyProviderAvailable() bool {
 	for _, p := range s.cachedProviders() {
-		if p.Available && !p.DecisionOnly && len(p.ModelsWithContext) > 0 {
-			return true
+		if !p.Available {
+			continue
+		}
+		for _, m := range p.ModelsWithContext {
+			if p.modelChats(m) {
+				return true
+			}
 		}
 	}
 	return false

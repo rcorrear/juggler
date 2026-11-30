@@ -588,6 +588,7 @@
  * @property {string} [defaultServiceTier] - DefaultServiceTier is the tier the provider bills as this model's default — presentation only, and never applied on the user's behalf.
  * @property {boolean} [hidden] - Hidden is true when the user turned this model off (models.hidden in the global settings). It is published rather than filtered out: the picker still needs to label a hidden model that a conversation is already using, which it can't do if the entry is missing from the list entirely. Everything that CHOOSES a model — the menu, the default resolver, the cheap-model resolver — skips these.
  * @property {boolean} [streamsLiveUsage] - StreamsLiveUsage is true when this model's provider reports authoritative per-step input usage mid-turn (see provider.ProviderInfo.StreamsLiveUsage). The footer meter grows against the live count only for models that set it; others keep the end-of-turn blob anchor. Provider-declared, surfaced per model so the client reads it off the model config.
+ * @property {boolean} [decides] - Decides is true when this model answers decision requests and cannot chat (provider.ProviderInfo.ModelDecides): the models a mixed provider marked, and every model of a decision-only one. It is the one field a client needs, so no picker has to reason about provider-level flags. Chat pickers skip these, the decision picker offers only them, and the settings list tags them.
  */
 
 /**

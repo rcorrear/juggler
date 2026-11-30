@@ -301,6 +301,9 @@ Shortcuts are customisable. The current bindings for this platform:
   **LocalAI (local)**
 - **Jev (TypeSafe)** — a decision model answering yes/no, choice and score
   questions (e.g. judging tool approvals); not usable for chat.
+- **OpenRouter** also lists its decision models (Jev, Perplexity Decider, Liquid
+  d1 and others), tagged "Decision" in Settings → Providers. They are offered
+  where a decision model is chosen, and never in a chat model picker.
 
 Plus any number of **custom endpoints** (gateways, tenants, regions, local
 servers), each with its own base URL, credentials, headers and models, and each

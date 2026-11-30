@@ -200,7 +200,7 @@ func getDecisionModel(t *testing.T, s *Server) map[string]any {
 
 func putDecisionModel(s *Server, body string) *httptest.ResponseRecorder {
 	rec := httptest.NewRecorder()
-	handlers.NewDecisionModelAPI(s.decisionModelStore).HandleSet(rec, httptest.NewRequest(http.MethodPut, "/api/decision-model", strings.NewReader(body)))
+	handlers.NewDecisionModelAPI(s.decisionModelStore).WithModelDecides(s.modelDecides).HandleSet(rec, httptest.NewRequest(http.MethodPut, "/api/decision-model", strings.NewReader(body)))
 	return rec
 }
 
@@ -281,7 +281,7 @@ func TestChatModelRoutesRefuseADecisionOnlyProvider(t *testing.T) {
 	s := newDecisionServer(t, yesWith(1), decisionStatus(true, ModelWithContext{ID: "jev-test"}), chat)
 	defaults, _ := core.NewDefaultModelStore()
 	cheap, _ := core.NewCheapModelStore()
-	api := handlers.NewModelPreferencesAPI(defaults, cheap, nil, nil)
+	api := handlers.NewModelPreferencesAPI(defaults, cheap, nil, nil).WithModelDecides(s.modelDecides)
 
 	put := func(handle http.HandlerFunc, body string) int {
 		rec := httptest.NewRecorder()
